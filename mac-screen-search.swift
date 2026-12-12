@@ -496,6 +496,12 @@ func imageUTType(for url: URL) -> UTType? {
     return UTType(filenameExtension: url.pathExtension)
 }
 
+/// Return true if the file is a GIF with more than one frame.
+func isAnimatedGIF(_ url: URL, type: UTType) -> Bool {
+    guard type == .gif, let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return false }
+    return CGImageSourceGetCount(source) > 1
+}
+
 /// Rotate and/or mirror an image's pixels so that it is upright without needing an
 /// orientation tag.  Returns nil if the image cannot be rendered.
 func uprightImage(_ image: CGImage, orientation: CGImagePropertyOrientation) -> CGImage? {
@@ -690,6 +696,13 @@ func processFiles(_ files: [URL], searchTerms: [String], redact: Bool, blurPerce
         // Detect original image format
         guard let utType = imageUTType(for: fileURL) else {
             fputs("Warning: cannot determine image type of \(path), skipping\n", stderr)
+            errorCount += 1
+            continue
+        }
+
+        // Only the first frame would be searched and saved, so reject animated GIFs up front
+        if isAnimatedGIF(fileURL, type: utType) {
+            fputs("Error: animated GIFs are not supported: \(path), skipping\n", stderr)
             errorCount += 1
             continue
         }
