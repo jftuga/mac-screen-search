@@ -4,7 +4,7 @@
 
 **Quick links:** [Take photos](#1-take-the-photos) | [Transfer](#2-transfer-the-originals) | [Check tags](#3-confirm-the-orientation-tags) | [Build](#4-build-both-versions) | [Test](#5-run-the-tests) | [Expected results](#expected-results)
 
-These steps check that `-f` mode saves phone photos upright. Phones usually store pixels as the sensor captured them and add an EXIF `Orientation` tag that tells viewers how to rotate them. Version 1.8.0 and earlier saved those pixels without the tag, so a matched photo could end up sideways or upside down. Version 1.8.1 rotates the pixels upright when it loads the image.
+These steps check that `-f` mode saves phone photos upright. Phones usually store pixels as the sensor captured them and add an EXIF `Orientation` tag that tells viewers how to rotate them. Version 1.8.0 and earlier saved those pixels without the tag, so a matched photo could end up sideways or upside down. Version 1.9.0 rotates the pixels upright when it loads the image.
 
 `-f` mode overwrites files in place, so only run these steps on copies. Requires `exiftool` (`brew install exiftool`).
 
@@ -64,7 +64,7 @@ git show v1.8.0:mac-screen-search.swift > ~/orientation-test/v1.8.0.swift
 swiftc -O -o ~/orientation-test/mss-old ~/orientation-test/v1.8.0.swift
 ```
 
-Check that they report `v1.8.1` and `v1.8.0`:
+Check that they report `v1.9.0` and `v1.8.0`:
 
 ```sh
 cd ~/orientation-test
@@ -115,7 +115,7 @@ Its checksum should appear twice, once for each directory.
 
 ## Expected results
 
-| Check | v1.8.0 (`old`) | v1.8.1 (`new`) |
+| Check | v1.8.0 (`old`) | v1.9.0 (`new`) |
 |---|---|---|
 | Rotated photo with a match | Displays sideways or upside down | Displays upright |
 | Photo tagged `Horizontal (normal)` | Displays upright | Displays upright |
@@ -128,7 +128,7 @@ These are not failures of the orientation fix:
 
 - Location, camera model, and other metadata are removed from files with a match
 - Vivid colors can look slightly muted, because wide-color (Display P3) photos are saved as sRGB
-- v1.8.0 cannot save `.heif` files (`Failed to create image destination`) and leaves them unchanged; v1.8.1 can. Google Photos downloads often use this extension
+- v1.8.0 cannot save `.heif` files (`Failed to create image destination`) and leaves them unchanged; v1.9.0 can. Google Photos downloads often use this extension
 - OCR can miss text that is blurry, small, or at an angle. Try `-e` or `-d 1`
 
 If a photo fails, keep its original and record the output of this command:

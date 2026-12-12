@@ -787,7 +787,7 @@ func processFiles(_ files: [URL], searchTerms: [String], redact: Bool, blurPerce
 // MARK: - Main
 
 let programName = "mac-screen-search"
-let programVersion = "v1.8.1"
+let programVersion = "v1.9.0"
 let programURL = "https://github.com/jftuga/mac-screen-search"
 
 var redact = false
