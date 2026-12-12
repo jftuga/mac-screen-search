@@ -498,10 +498,10 @@ func imageUTType(for url: URL) -> UTType? {
     return UTType(filenameExtension: url.pathExtension)
 }
 
-/// Return a description of the file's format if it is an animated GIF or a multi-page
-/// TIFF, neither of which is supported, or nil otherwise.
+/// Return a description of the file's format if it is an animated GIF, an animated PNG
+/// or a multi-page TIFF, none of which are supported, or nil otherwise.
 func unsupportedMultiImageFormat(_ url: URL, type: UTType) -> String? {
-    let descriptions: [UTType: String] = [.gif: "animated GIFs", .tiff: "multi-page TIFFs"]
+    let descriptions: [UTType: String] = [.gif: "animated GIFs", .png: "animated PNGs", .tiff: "multi-page TIFFs"]
     guard let description = descriptions[type],
           let source = CGImageSourceCreateWithURL(url as CFURL, nil),
           CGImageSourceGetCount(source) > 1 else { return nil }
