@@ -498,14 +498,13 @@ func imageUTType(for url: URL) -> UTType? {
     return UTType(filenameExtension: url.pathExtension)
 }
 
-/// Return a description of the file's format if it is an animated GIF, an animated PNG
-/// or a multi-page TIFF, none of which are supported, or nil otherwise.
+/// Return a description of the file's format if it holds more than one image, such as an
+/// animated GIF or a multi-page TIFF, or nil otherwise.  These files are not supported.
 func unsupportedMultiImageFormat(_ url: URL, type: UTType) -> String? {
-    let descriptions: [UTType: String] = [.gif: "animated GIFs", .png: "animated PNGs", .tiff: "multi-page TIFFs"]
-    guard let description = descriptions[type],
-          let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
           CGImageSourceGetCount(source) > 1 else { return nil }
-    return description
+    let descriptions: [UTType: String] = [.gif: "animated GIFs", .png: "animated PNGs", .tiff: "multi-page TIFFs"]
+    return descriptions[type] ?? "files with multiple images"
 }
 
 /// Rotate and/or mirror an image's pixels so that it is upright without needing an
@@ -706,7 +705,7 @@ func processFiles(_ files: [URL], searchTerms: [String], redact: Bool, blurPerce
             continue
         }
 
-        // Only the first frame or page would be searched and saved, so reject these up front
+        // Only the first image would be searched and saved, so reject these up front
         if let format = unsupportedMultiImageFormat(fileURL, type: utType) {
             fputs("Error: \(format) are not supported: \(path), skipping\n", stderr)
             errorCount += 1
