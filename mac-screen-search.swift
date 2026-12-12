@@ -239,7 +239,8 @@ func preprocessImage(_ image: CGImage) -> CGImage {
 /// Return the image that OCR should run on: the preprocessed image when
 /// `enhanced` is true, otherwise the original.
 func ocrInput(_ image: CGImage, enhanced: Bool) -> CGImage {
-    return enhanced ? preprocessImage(image) : image
+    // Drain Core Image's temporary buffers per image so they do not pile up over a batch
+    return enhanced ? autoreleasepool { preprocessImage(image) } : image
 }
 
 // MARK: - OCR
@@ -378,6 +379,17 @@ func resolveColor(_ name: String) -> CGColor? {
 
 // MARK: - Annotation
 
+/// Return a Gaussian-blurred copy of the image, or nil if it cannot be rendered.
+func blurImage(_ image: CGImage, percent: Int) -> CGImage? {
+    let ci = CIImage(cgImage: image)
+    let radius = Double(percent) / 2.0
+    guard let filter = CIFilter(name: "CIGaussianBlur") else { return nil }
+    filter.setValue(ci, forKey: kCIInputImageKey)
+    filter.setValue(radius, forKey: kCIInputRadiusKey)
+    guard let output = filter.outputImage?.cropped(to: ci.extent) else { return nil }
+    return CIContext().createCGImage(output, from: ci.extent)
+}
+
 /// Draw colored rectangles around each match on a copy of the image.
 /// When `redact` is true, the rectangles are filled with a solid color to obscure
 /// the matched text; when `blurPercent` is set, the matched regions are Gaussian-blurred;
@@ -400,19 +412,9 @@ func annotateImage(_ image: CGImage, matches: [TextMatch], redact: Bool = false,
     // Draw original image
     context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
 
-    // Pre-blur the entire image once if blur mode is active
-    var blurredImage: CGImage? = nil
-    if let bp = blurPercent {
-        let ci = CIImage(cgImage: image)
-        let radius = Double(bp) / 2.0
-        if let filter = CIFilter(name: "CIGaussianBlur") {
-            filter.setValue(ci, forKey: kCIInputImageKey)
-            filter.setValue(radius, forKey: kCIInputRadiusKey)
-            if let output = filter.outputImage?.cropped(to: ci.extent) {
-                blurredImage = CIContext().createCGImage(output, from: ci.extent)
-            }
-        }
-    }
+    // Pre-blur the entire image once if blur mode is active.  Core Image's temporary
+    // buffers are drained per image so they do not pile up over a batch.
+    let blurredImage = blurPercent.flatMap { percent in autoreleasepool { blurImage(image, percent: percent) } }
 
     // Draw rectangles in the specified color
     context.setStrokeColor(color)
