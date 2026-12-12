@@ -218,7 +218,10 @@ In file mode:
 
 - Files are overwritten in-place with the annotated/redacted version
 - The original file modification time (mtime) is preserved
-- Supported image formats include PNG, JPEG, TIFF, BMP, GIF, and others supported by `CGImageSource`
+- Images with an EXIF orientation tag, such as phone photos, are rotated upright before searching. If there is a match, the file is saved upright without the tag. `-l` coordinates refer to the upright image
+- Supported image formats include PNG, JPEG, HEIC, TIFF, BMP, GIF, and others supported by `CGImageSource`
+- `.heif` files are saved with HEIC (HEVC) compression and keep their filename
+- Files that hold more than one image, such as animated GIFs, animated PNGs, and multi-page TIFFs, are not supported; they are skipped with an error and left unchanged. Files with a single frame or page work normally
 - A per-file summary is printed; no files are opened in Preview
 
 ## Enhanced OCR mode

@@ -7,6 +7,7 @@
 //     timestamped PNG, and opens it in Preview. Requires Screen Recording permission.
 //   - File glob mode (-f): processes existing image files matching a glob pattern,
 //     annotating or redacting matches in-place while preserving modification times.
+//     EXIF orientation is applied on load, so rotated photos are searched upright.
 //
 // Features:
 //   - Case-insensitive exact matching or fuzzy matching via Levenshtein distance (-d)
@@ -238,7 +239,8 @@ func preprocessImage(_ image: CGImage) -> CGImage {
 /// Return the image that OCR should run on: the preprocessed image when
 /// `enhanced` is true, otherwise the original.
 func ocrInput(_ image: CGImage, enhanced: Bool) -> CGImage {
-    return enhanced ? preprocessImage(image) : image
+    // Drain Core Image's temporary buffers per image so they do not pile up over a batch
+    return enhanced ? autoreleasepool { preprocessImage(image) } : image
 }
 
 // MARK: - OCR
@@ -377,6 +379,17 @@ func resolveColor(_ name: String) -> CGColor? {
 
 // MARK: - Annotation
 
+/// Return a Gaussian-blurred copy of the image, or nil if it cannot be rendered.
+func blurImage(_ image: CGImage, percent: Int) -> CGImage? {
+    let ci = CIImage(cgImage: image)
+    let radius = Double(percent) / 2.0
+    guard let filter = CIFilter(name: "CIGaussianBlur") else { return nil }
+    filter.setValue(ci, forKey: kCIInputImageKey)
+    filter.setValue(radius, forKey: kCIInputRadiusKey)
+    guard let output = filter.outputImage?.cropped(to: ci.extent) else { return nil }
+    return CIContext().createCGImage(output, from: ci.extent)
+}
+
 /// Draw colored rectangles around each match on a copy of the image.
 /// When `redact` is true, the rectangles are filled with a solid color to obscure
 /// the matched text; when `blurPercent` is set, the matched regions are Gaussian-blurred;
@@ -399,19 +412,9 @@ func annotateImage(_ image: CGImage, matches: [TextMatch], redact: Bool = false,
     // Draw original image
     context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
 
-    // Pre-blur the entire image once if blur mode is active
-    var blurredImage: CGImage? = nil
-    if let bp = blurPercent {
-        let ci = CIImage(cgImage: image)
-        let radius = Double(bp) / 2.0
-        if let filter = CIFilter(name: "CIGaussianBlur") {
-            filter.setValue(ci, forKey: kCIInputImageKey)
-            filter.setValue(radius, forKey: kCIInputRadiusKey)
-            if let output = filter.outputImage?.cropped(to: ci.extent) {
-                blurredImage = CIContext().createCGImage(output, from: ci.extent)
-            }
-        }
-    }
+    // Pre-blur the entire image once if blur mode is active.  Core Image's temporary
+    // buffers are drained per image so they do not pile up over a batch.
+    let blurredImage = blurPercent.flatMap { percent in autoreleasepool { blurImage(image, percent: percent) } }
 
     // Draw rectangles in the specified color
     context.setStrokeColor(color)
@@ -495,7 +498,36 @@ func imageUTType(for url: URL) -> UTType? {
     return UTType(filenameExtension: url.pathExtension)
 }
 
-/// Load any image format supported by CGImageSource and return a CGImage.
+/// Return a description of the file's format if it holds more than one image, such as an
+/// animated GIF or a multi-page TIFF, or nil otherwise.  These files are not supported.
+func unsupportedMultiImageFormat(_ url: URL, type: UTType) -> String? {
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+          CGImageSourceGetCount(source) > 1 else { return nil }
+    let descriptions: [UTType: String] = [.gif: "animated GIFs", .png: "animated PNGs", .tiff: "multi-page TIFFs"]
+    return descriptions[type] ?? "files with multiple images"
+}
+
+/// Rotate and/or mirror an image's pixels so that it is upright without needing an
+/// orientation tag.  Returns nil if the image cannot be rendered.
+func uprightImage(_ image: CGImage, orientation: CGImagePropertyOrientation) -> CGImage? {
+    // The RGBA formats below need an RGB space that supports output, which rules out
+    // grayscale, CMYK and indexed sources as well as input-only scanner/camera profiles
+    let renderSpace = image.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil }
+        ?? CGColorSpace(name: CGColorSpace.sRGB)
+    let format: CIFormat = image.bitsPerComponent > 8 ? .RGBA16 : .RGBA8
+
+    // Drain Core Image's temporary buffers per image so they do not pile up over a batch
+    return autoreleasepool {
+        let upright = CIImage(cgImage: image).oriented(orientation)
+        return CIContext().createCGImage(upright, from: upright.extent, format: format, colorSpace: renderSpace)
+    }
+}
+
+/// Load any image format supported by CGImageSource and return an upright CGImage.
+/// CGImageSource returns pixels as stored, ignoring any orientation tag (common in
+/// phone photos), and the tag is not written back on save.  Applying it to the pixels
+/// here keeps saved images upright, makes mirrored text readable to OCR, and puts match
+/// coordinates in the space the user sees.
 func loadImage(from url: URL) throws -> CGImage {
     guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
         throw NSError(domain: "mac-screen-search", code: 4,
@@ -505,13 +537,27 @@ func loadImage(from url: URL) throws -> CGImage {
         throw NSError(domain: "mac-screen-search", code: 5,
                       userInfo: [NSLocalizedDescriptionKey: "Cannot decode image: \(url.path)"])
     }
-    return image
+
+    let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+    guard let rawOrientation = properties?[kCGImagePropertyOrientation] as? UInt32,
+          let orientation = CGImagePropertyOrientation(rawValue: rawOrientation),
+          orientation != .up else {
+        return image
+    }
+    guard let upright = uprightImage(image, orientation: orientation) else {
+        throw NSError(domain: "mac-screen-search", code: 6,
+                      userInfo: [NSLocalizedDescriptionKey: "Cannot apply orientation to image: \(url.path)"])
+    }
+    return upright
 }
 
-/// Save a CGImage back to a URL in the given format.
+/// Save a CGImage back to a URL in the given format.  ImageIO reports .heif files as
+/// public.heif, which it can read but not write, so those are written as HEIC (HEIF
+/// with HEVC compression) under the same filename.
 func saveImage(_ image: CGImage, to url: URL, type: UTType) throws {
+    let outputType = type == .heif ? UTType.heic : type
     guard let dest = CGImageDestinationCreateWithURL(
-        url as CFURL, type.identifier as CFString, 1, nil
+        url as CFURL, outputType.identifier as CFString, 1, nil
     ) else {
         throw NSError(domain: "mac-screen-search", code: 2,
                       userInfo: [NSLocalizedDescriptionKey: "Failed to create image destination for \(url.path)"])
@@ -659,6 +705,13 @@ func processFiles(_ files: [URL], searchTerms: [String], redact: Bool, blurPerce
             continue
         }
 
+        // Only the first image would be searched and saved, so reject these up front
+        if let format = unsupportedMultiImageFormat(fileURL, type: utType) {
+            fputs("Error: \(format) are not supported: \(path), skipping\n", stderr)
+            errorCount += 1
+            continue
+        }
+
         // Load the image
         let image: CGImage
         do {
@@ -733,7 +786,7 @@ func processFiles(_ files: [URL], searchTerms: [String], redact: Bool, blurPerce
 // MARK: - Main
 
 let programName = "mac-screen-search"
-let programVersion = "v1.8.0"
+let programVersion = "v1.9.0"
 let programURL = "https://github.com/jftuga/mac-screen-search"
 
 var redact = false
