@@ -128,6 +128,7 @@ These are not failures of the orientation fix:
 
 - Location, camera model, and other metadata are removed from files with a match
 - Vivid colors can look slightly muted, because wide-color (Display P3) photos are saved as sRGB
+- v1.8.0 cannot save `.heif` files (`Failed to create image destination`) and leaves them unchanged; v1.8.1 can. Google Photos downloads often use this extension
 - OCR can miss text that is blurry, small, or at an angle. Try `-e` or `-d 1`
 
 If a photo fails, keep its original and record the output of this command:

@@ -540,10 +540,13 @@ func loadImage(from url: URL) throws -> CGImage {
     return upright
 }
 
-/// Save a CGImage back to a URL in the given format.
+/// Save a CGImage back to a URL in the given format.  ImageIO reports .heif files as
+/// public.heif, which it can read but not write, so those are written as HEIC (HEIF
+/// with HEVC compression) under the same filename.
 func saveImage(_ image: CGImage, to url: URL, type: UTType) throws {
+    let outputType = type == .heif ? UTType.heic : type
     guard let dest = CGImageDestinationCreateWithURL(
-        url as CFURL, type.identifier as CFString, 1, nil
+        url as CFURL, outputType.identifier as CFString, 1, nil
     ) else {
         throw NSError(domain: "mac-screen-search", code: 2,
                       userInfo: [NSLocalizedDescriptionKey: "Failed to create image destination for \(url.path)"])
