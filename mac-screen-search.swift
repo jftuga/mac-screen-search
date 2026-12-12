@@ -7,6 +7,7 @@
 //     timestamped PNG, and opens it in Preview. Requires Screen Recording permission.
 //   - File glob mode (-f): processes existing image files matching a glob pattern,
 //     annotating or redacting matches in-place while preserving modification times.
+//     EXIF orientation is applied on load, so rotated photos are searched upright.
 //
 // Features:
 //   - Case-insensitive exact matching or fuzzy matching via Levenshtein distance (-d)
@@ -495,7 +496,27 @@ func imageUTType(for url: URL) -> UTType? {
     return UTType(filenameExtension: url.pathExtension)
 }
 
-/// Load any image format supported by CGImageSource and return a CGImage.
+/// Rotate and/or mirror an image's pixels so that it is upright without needing an
+/// orientation tag.  Returns nil if the image cannot be rendered.
+func uprightImage(_ image: CGImage, orientation: CGImagePropertyOrientation) -> CGImage? {
+    // The RGBA formats below need an RGB space that supports output, which rules out
+    // grayscale, CMYK and indexed sources as well as input-only scanner/camera profiles
+    let renderSpace = image.colorSpace.flatMap { $0.model == .rgb && $0.supportsOutput ? $0 : nil }
+        ?? CGColorSpace(name: CGColorSpace.sRGB)
+    let format: CIFormat = image.bitsPerComponent > 8 ? .RGBA16 : .RGBA8
+
+    // Drain Core Image's temporary buffers per image so they do not pile up over a batch
+    return autoreleasepool {
+        let upright = CIImage(cgImage: image).oriented(orientation)
+        return CIContext().createCGImage(upright, from: upright.extent, format: format, colorSpace: renderSpace)
+    }
+}
+
+/// Load any image format supported by CGImageSource and return an upright CGImage.
+/// CGImageSource returns pixels as stored, ignoring any orientation tag (common in
+/// phone photos), and the tag is not written back on save.  Applying it to the pixels
+/// here keeps saved images upright, makes mirrored text readable to OCR, and puts match
+/// coordinates in the space the user sees.
 func loadImage(from url: URL) throws -> CGImage {
     guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
         throw NSError(domain: "mac-screen-search", code: 4,
@@ -505,7 +526,18 @@ func loadImage(from url: URL) throws -> CGImage {
         throw NSError(domain: "mac-screen-search", code: 5,
                       userInfo: [NSLocalizedDescriptionKey: "Cannot decode image: \(url.path)"])
     }
-    return image
+
+    let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+    guard let rawOrientation = properties?[kCGImagePropertyOrientation] as? UInt32,
+          let orientation = CGImagePropertyOrientation(rawValue: rawOrientation),
+          orientation != .up else {
+        return image
+    }
+    guard let upright = uprightImage(image, orientation: orientation) else {
+        throw NSError(domain: "mac-screen-search", code: 6,
+                      userInfo: [NSLocalizedDescriptionKey: "Cannot apply orientation to image: \(url.path)"])
+    }
+    return upright
 }
 
 /// Save a CGImage back to a URL in the given format.
@@ -733,7 +765,7 @@ func processFiles(_ files: [URL], searchTerms: [String], redact: Bool, blurPerce
 // MARK: - Main
 
 let programName = "mac-screen-search"
-let programVersion = "v1.8.0"
+let programVersion = "v1.8.1"
 let programURL = "https://github.com/jftuga/mac-screen-search"
 
 var redact = false

@@ -218,6 +218,7 @@ In file mode:
 
 - Files are overwritten in-place with the annotated/redacted version
 - The original file modification time (mtime) is preserved
+- Images with an EXIF orientation tag, such as phone photos, are rotated upright before searching. If there is a match, the file is saved upright without the tag. `-l` coordinates refer to the upright image
 - Supported image formats include PNG, JPEG, TIFF, BMP, GIF, and others supported by `CGImageSource`
 - A per-file summary is printed; no files are opened in Preview
 
